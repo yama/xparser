@@ -1,245 +1,161 @@
 <?php
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+/** Render trusted, theme-owned HTML templates. Never pass visitor input here. */
 class XPARSE {
-
-    public $optionVar = array();
-    public $postVar = array();
-    public $extraVar = array();
     public $template_path;
-    public $default_attachment_image;
+    public $default_attachment_image = '';
 
-    function __construct() {
+    public function __construct() {
         $this->template_path = get_template_directory() . '/';
-        $this->default_attachment_image = '';
     }
 
-    function parsePosts($tpl='<li>[+post_title+]</li>', $args=array()) {
-        $posts = (array)$this->_get_posts_data($args);
-        $content = array();
-        foreach($posts as $i=>$post) {
-            $content[] = xparser()->parseText($tpl, $post);
-        }
-        return implode("\n", $content);
+    public function getOptionVars() {
+        $name = esc_html(get_bloginfo('name', 'raw'));
+        $description = esc_html(get_bloginfo('description', 'raw'));
+        $url = esc_url(home_url());
+        return [
+            'site_name' => $name, 'blogname' => $name,
+            'site_description' => $description, 'blogdescription' => $description,
+            'description' => $description,
+            'site_url' => $url, 'home' => $url,
+            'siteurl' => esc_url(site_url()),
+            'charset' => esc_attr(get_bloginfo('charset')),
+            'blog_charset' => esc_attr(get_bloginfo('charset')),
+            'lang_code' => esc_attr(get_bloginfo('language')),
+            'language_attributes' => get_language_attributes(),
+            'theme_url' => esc_url(trailingslashit(get_template_directory_uri())),
+        ];
     }
 
-    function _get_posts_data($args=array()) {
-        if(!isset($args['post_type'])) {
-            $args['post_type'] = 'post';
+    private function currentPost($post_id = 0) {
+        if (!is_singular()) {
+            return null;
         }
-        if(!isset($args['posts_per_page'])) {
-            $args['posts_per_page'] = 5;
+        $post = get_queried_object();
+        if (!($post instanceof WP_Post) || ($post_id && (int) $post_id !== (int) $post->ID)) {
+            return null;
         }
-
-        $wp_query = new WP_Query( $args );
-        if ( !$wp_query->have_posts() ) {
-            return array();
+        if ($post->post_status !== 'publish' && !current_user_can('read_post', $post->ID)) {
+            return null;
         }
-
-        global $post;
-        $posts = array();
-        while ( $wp_query->have_posts() ) {
-            $wp_query->the_post();
-            $post->permalink = get_permalink($post->id);
-            $post->post_date_format = date('Y.m.d', strtotime($post->post_date));
-            $posts[] = $post;
-        }
-        wp_reset_postdata();
-        return $posts;
+        return $post;
     }
 
-    function getOptionVars() {
-        $var = wp_load_alloptions();
-        $var['site_url']         = $var['siteurl'];
-        $var['site_name']        = $var['blogname'];
-        $var['site_description'] = $var['blogdescription'];
-        $var['description']      = $var['blogdescription'];
-        $var['charset']          = $var['blog_charset'];
-        if(isset($var['mailserver_login'])) {
-            unset($var['mailserver_login']);
+    /** Values for the main singular post only; callbacks are evaluated on demand. */
+    private function postResolvers($post_id = 0) {
+        $vars = [
+            'ogp-type' => is_front_page() || !is_singular() ? 'website' : 'article',
+            'body_class' => fn() => esc_attr(implode(' ', get_body_class())),
+            'wp_head' => fn() => $this->get_wp_head(),
+            'wp_footer' => fn() => $this->get_wp_footer(),
+            'wp_body_open' => fn() => $this->capture('wp_body_open'),
+        ];
+        $post = $this->currentPost($post_id);
+        if (!$post) {
+            return $vars;
         }
-        if(isset($var['mailserver_pass'])) {
-            unset($var['mailserver_pass']);
+        $id = (int) $post->ID;
+        $protected = post_password_required($post);
+        $title = esc_html(get_the_title($post));
+        $url = esc_url(get_permalink($post));
+        $vars += [
+            'ID' => (string) $id, 'id' => (string) $id,
+            'title' => $title, 'pagetitle' => $title, 'post_title' => $title,
+            'permalink' => $url, 'url' => $url,
+            'description' => fn() => $protected ? '' : esc_html($this->getSummary($post->post_excerpt)),
+            'post_excerpt' => fn() => $protected ? '' : esc_html($post->post_excerpt),
+            'pict_url' => fn() => $protected ? '' : esc_url($this->get_the_attachment_image_url($id)),
+            'content' => fn() => $protected ? get_the_password_form($post) : apply_filters('the_content', get_the_content(null, false, $post)),
+            'post_content' => fn() => $protected ? '' : esc_html($post->post_content),
+        ];
+        foreach (['post_author', 'post_date', 'post_date_gmt', 'post_status', 'comment_status', 'ping_status', 'post_name', 'post_modified', 'post_modified_gmt', 'post_parent', 'menu_order', 'post_type', 'post_mime_type', 'comment_count'] as $key) {
+            $vars[$key] = esc_html((string) $post->$key);
         }
-        $var['site_name']           = get_bloginfo('name');
-        $var['site_url']            = get_bloginfo('url');
-        $var['site_description']    = get_bloginfo('description');
-        $var['lang_code']           = get_bloginfo('language');
-
-        $var['language_attributes'] = get_language_attributes();
-        $var['charset']             = get_bloginfo('charset');
-        $var['theme_url']           = get_template_directory_uri() . '/';
-        return $var;
+        return $vars;
     }
 
-    function getPostVars($post_id=0) {
-        if(!is_singular()) {
-            return array();
-        }
-
-        //setup_postdata();
-        if(!$post_id) {
-            $post_id = get_the_id();
-        }
-        $post = get_post($post_id);
-        $var = array();
-        foreach($post as $key=>$value) {
-            $var[$key] = $value;
-        }
-        $var['ID']          = $post_id;
-        $var['title']       = $post->post_title;
-        $var['description'] = $this->getSummary($post->post_excerpt);
-        $var['permalink']   = get_permalink($post_id);
-        $var['url']         = $var['permalink'];
-        $var['pict_url']    = $this->get_the_attachment_image_url($post_id);
-        $var['ogp-type']    = is_front_page() ? 'website' : 'article'; // get_option('show_on_front')
-        $var['body_class']  = join(' ', get_body_class());
-        $var['wp_head']     = $this->get_wp_head();
-        $var['wp_footer']   = $this->get_wp_footer();
-        $var['id']          = $post_id;
-        $var['pagetitle']   = $post->post_title;
-        $var['content']     = apply_filters('the_content',$post->post_content);
-        return $var;
+    public function getPostVars($post_id = 0) {
+        // Explicit accessor: like the legacy method, this resolves all available tags.
+        return array_map(static fn($value) => $value instanceof Closure ? $value() : $value, $this->postResolvers($post_id));
     }
 
-    function parse($content) {
-
-        if(strpos($content, '<?php')!==false) {
-            ob_start();
-            // exit($content);
-            eval('?>'.$content);
-            $content = ob_get_clean();
-        }
-        if(strpos($content,'[(')===false && strpos($content,'[*')===false) {
+    public function parse($content) {
+        $content = (string) $content;
+        if (strpos($content, '[(') === false && strpos($content, '[*') === false) {
             return $content;
         }
-
-        $optionVars = $this->getOptionVars();
-        $postVars   = $this->getPostVars();
-        $limit = 10;
-        $i=0;
-        $bt = md5('');
-        while($i<$limit) {
-            if($bt==md5($content)) {
-                break;
+        $options = $this->getOptionVars();
+        $posts = $this->postResolvers();
+        $cache = [];
+        // One pass only: tags within a replacement (e.g. post content) stay literal.
+        return preg_replace_callback('/\[\(([A-Za-z0-9_-]+)\)\]|\[\*([A-Za-z0-9_-]+)\*\]/', static function ($match) use ($options, $posts, &$cache) {
+            $option = $match[1] !== '';
+            $key = $option ? $match[1] : $match[2];
+            $values = $option ? $options : $posts;
+            if (!array_key_exists($key, $values)) {
+                return $match[0];
             }
-            $i++;
-            $bt = md5($content);
-            if(strpos($content,'[(')!==false) {
-                $content = $this->parseText($content, $optionVars, '[(', ')]');
+            $cacheKey = ($option ? 'option:' : 'post:') . $key;
+            if (!array_key_exists($cacheKey, $cache)) {
+                $value = $values[$key];
+                $cache[$cacheKey] = (string) ($value instanceof Closure ? $value() : $value);
             }
-            if(strpos($content,'[*')!==false) {
-                $content = $this->parseText($content, $postVars, '[*', '*]');
-            }
-        }
-        return $content;
+            return $cache[$cacheKey];
+        }, $content) ?? $content;
     }
 
-    function parseFile($tpl_path='') {
-        $tpl_path_full = $this->template_path . $tpl_path;
-        if(is_file($tpl_path_full)) {
-            return  file_get_contents($tpl_path_full);
+    public function parseFile($tpl_path = '') {
+        $root = realpath($this->template_path);
+        if ($root === false || !is_string($tpl_path) || $tpl_path === '' || str_contains($tpl_path, "\0")) {
+            return '';
         }
-        return '';
+        $path = realpath($root . DIRECTORY_SEPARATOR . $tpl_path);
+        if ($path === false || !str_starts_with($path, $root . DIRECTORY_SEPARATOR) || !is_file($path) || !is_readable($path) || !in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['tpl', 'html', 'htm'], true)) {
+            return '';
+        }
+        $content = file_get_contents($path);
+        return $content === false ? '' : $this->parse($content);
     }
 
-    function parseText($tpl,$ph=array(),$left='[+',$right='+]') {
-        foreach($ph as $k=>$v) {
-            $tpl = str_replace(
-                $left . $k . $right
-                , $v
-                , $tpl
-            );
-        }
-        return $tpl;
-    }
-
-    function getSummary($content='', $limit = 120, $delim = '。') {
-        mb_internal_encoding('UTF-8');
-        $content = str_replace(
-            array(
-                "\r\n",
-                "\r",
-                "\n",
-                "\t",
-                '&nbsp;'
-            )
-            ,' '
-            , strip_tags($content)
-        );
-        if(preg_match('/\s\s/',$content)) {
-            $content = preg_replace('/\s+/', ' ', $content);
-        }
-        $content = trim($content);
-
-        if(mb_strlen($content) < $limit) {
-            return $content;
-        }
-
-        $summary = function($content, $limit, $delim) {
-            $pieces = explode($delim, $content);
-            $stack = '';
-            foreach($pieces as $v) {
-                if($limit <= mb_strlen($stack.$v.$delim)) {
-                    break;
-                }
-                $stack .= $v.$delim;
+    public function parseText($tpl, $ph = [], $left = '[+', $right = '+]') {
+        $replace = [];
+        foreach ($ph as $key => $value) {
+            if (is_scalar($value) || $value === null) {
+                $replace[$left . $key . $right] = (string) $value;
             }
-            if($stack) {
-                return $stack;
-            }
-            return $content;
-        };
-
-        $pos = mb_strpos($content, $delim);
-        if($pos!==false && $pos<$limit) {
-            $content = $summary($content, $limit, $delim);
         }
-
-        $pos = mb_strpos($content, ' ');
-        if($limit < mb_strlen($content) && $pos!==false) {
-            $content = $summary($content, $limit, ' ');
-        }
-
-        if($limit < mb_strlen($content)) {
-            $content = mb_substr($content, 0, $limit);
-        }
-        if(mb_substr($content,-1) === $delim) {
-            return rtrim($content, $delim) . $delim;
-        }
-
-        return $content;
+        return strtr((string) $tpl, $replace);
     }
 
-    function get_wp_head() {
-        wp_deregister_script('jquery');
-        remove_action('wp_head', 'rsd_link');
-        remove_action('wp_head', 'feed_links');
-        remove_action('wp_head', 'feed_links_extra');
-        remove_action('wp_head', 'wlwmanifest_link');
-        remove_action('wp_head', 'adjacent_posts_rel_link_wp_head');
-        remove_action('wp_head', 'wp_generator');
-        remove_action('wp_head', 'wp_shortlink_wp_head');
-        remove_action('wp_head', 'rest_output_link_wp_head');
-        remove_action('wp_head', 'print_emoji_detection_script', 7 );
-        remove_action('wp_print_styles', 'print_emoji_styles');
+    public function getSummary($content = '') {
+        $content = wp_strip_all_tags((string) $content);
+        $content = trim(preg_replace('/\s+/u', ' ', str_replace('&nbsp;', ' ', $content)) ?? $content);
+        return wp_html_excerpt($content, 120, '');
+    }
+
+    private function capture($callback) {
         ob_start();
-        wp_head();
-        return ob_get_clean();
+        try {
+            $callback();
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
     }
 
-    function get_wp_footer() {
-        ob_start();
-        wp_footer();
-        return ob_get_clean();
+    public function get_wp_head() {
+        return $this->capture('wp_head');
     }
 
-    function get_the_attachment_image_url($postid=0) {
-        if(!$postid) {
-            $postid = get_the_id();
-        }
-        $img = wp_get_attachment_image_src(get_post_thumbnail_id($postid), 'full');
-        if(!$img[0]) {
-            $img[0] = $this->default_attachment_image;
-        }
-        return $img[0];
+    public function get_wp_footer() {
+        return $this->capture('wp_footer');
+    }
+
+    public function get_the_attachment_image_url($postid = 0) {
+        $url = get_the_post_thumbnail_url($postid ?: get_queried_object_id(), 'full');
+        return $url ?: $this->default_attachment_image;
     }
 }

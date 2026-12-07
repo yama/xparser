@@ -1,30 +1,16 @@
 <?php
-/*
-Plugin Name: XPERSER
-Author: Yamamoto
-Version: 0.2
-License: GPL2
-Author URI: http://kyms.jp
-*/
-
-if(is_admin()) {
-    return;
+/**
+ * Plugin Name: XParser
+ * Description: MODX Evolution風のタグをWordPressのHTMLテンプレートで利用できます。
+ * Version: 0.2.0
+ * Author: Yamamoto
+ * Author URI: http://kyms.jp
+ * Requires at least: 6.5
+ * Requires PHP: 8.1
+ * License: GPL-2.0-only
+ * Text Domain: xparser
+ */
+if (!defined('ABSPATH')) {
+    exit;
 }
-function xparser() {
-    include_once('includes/xparser.class.inc.php');
-    return new XPARSE();
-}
-
-add_action(
-    'plugins_loaded'
-    , function() {
-        ob_start();
-    }
-);
-add_action(
-    'shutdown'
-    , function() {
-        echo xparser()->parse(ob_get_clean());
-    }
-    , -1
-);
+require_once __DIR__ . '/includes/xparser.class.inc.php';
