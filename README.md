@@ -83,15 +83,36 @@ add_filter('xparser_content_tags', '__return_true');   // 明示呼び出し方�
 - タグはHTML本文と、引用符で囲んだ属性値の中でだけ使用してください。JavaScript、CSS、イベント属性、任意のURLの組み立てには使用できません。
 - `[*wp_head*]`、`[*wp_footer*]`、`[*wp_body_open*]` は、それぞれ1ページに1回だけ配置してください。
 
+### 投稿一覧を出力する
+
+投稿一覧専用のタグはありません。テーマのPHPで `WP_Query` と `parseText()` を組み合わせて出力します。`parseText()` は値をそのまま差し込むため、値は必ずエスケープしてから渡してください。
+
+```php
+$x = new XPARSE();
+$query = new WP_Query(['post_type' => 'post', 'posts_per_page' => 5, 'no_found_rows' => true]);
+$items = '';
+foreach ($query->posts as $p) {
+    $items .= $x->parseText('<li><a href="[+url+]">[+title+]</a> <time>[+date+]</time></li>', [
+        'url'   => esc_url(get_permalink($p)),
+        'title' => esc_html(get_the_title($p)),
+        'date'  => esc_html(get_the_date('Y.m.d', $p)),
+    ]);
+}
+echo '<ul>' . $items . '</ul>';
+```
+
 使用できるタグの一覧: [docs/tags.md](docs/tags.md)
 
-## 旧版（XPERSER 0.1）からの変更点
+## 旧版（XPERSER 0.1 / 0.2）からの変更点
+
+> **2019年版（0.2）を使用している方へ:** 0.2 の `parse()` は、ページの出力に `<?php` が含まれていると、その部分を `eval` で実行します。コメントや投稿本文に書かれたPHPコードが実行されるおそれがあるため、0.3.0 への更新、または 0.2 の無効化をお勧めします。
 
 - 出力全体の自動置換は、テーマが `add_theme_support('xparser')` を宣言した場合だけ行います。
 - サイト設定と投稿データは、許可したタグだけを展開します。`[(admin_email)]` や `[*post_password*]` など、許可していないタグは文字列のまま残ります。
 - パスワードで保護された投稿では、本文の代わりにパスワード入力フォームを表示し、抜粋やアイキャッチ画像などは空にします。
 - タグの置換は1回だけ行います。置換結果に含まれるタグを再度置換することはありません。
 - WordPress標準のフック出力やjQueryを無効にしなくなりました。
+- 2019年版の `parsePosts()` と `xparser()` ヘルパー関数は引き継いでいません。投稿一覧は上記の例を参考にしてください。`xparser()` の代わりに `new XPARSE()` を使用してください。
 - 旧版 `xperser` と同時に有効化すると、XParserは動作を停止し、管理画面に通知を表示します。旧版を無効化してから使用してください。
 
 ## 開発
@@ -112,6 +133,6 @@ WordPressの実環境での検証（Dockerを使用）: [tests/wordpress/README.
 
 作者: Yamamoto（[kyms.jp](http://kyms.jp)）
 
-初版は2016年に [MODX日本フォーラム](https://forum.modx.jp/viewtopic.php?t=1695) で公開しました。公開時のコードは、このリポジトリの最初のコミットに収録しています。
+初版は2016年に [MODX日本フォーラム](https://forum.modx.jp/viewtopic.php?t=1695) で公開しました。2016年版と2019年版のコードは、このリポジトリのGit履歴に残っています。
 
-プラグインは GPL-2.0-only、サンプルテーマは GPL-2.0-or-later で配布しています。詳しくは [LICENSE](LICENSE) を参照してください。
+0.3.0 以降は、プラグイン・サンプルテーマともに [MIT License](LICENSE) で配布しています。0.2 以前のバージョンは、公開時のライセンス（GPL）のままです。

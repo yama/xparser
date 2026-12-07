@@ -2,12 +2,13 @@
 /**
  * Plugin Name: XParser
  * Description: MODX Evolution風のタグをWordPressのHTMLテンプレートで利用できます。
- * Version: 0.2.0
+ * Version: 0.3.0
  * Author: Yamamoto
  * Author URI: http://kyms.jp
  * Requires at least: 6.5
  * Requires PHP: 8.1
- * License: GPL-2.0-only
+ * License: MIT
+ * License URI: https://opensource.org/license/mit
  * Text Domain: xparser
  */
 if (!defined('ABSPATH')) {
@@ -25,7 +26,7 @@ if (class_exists('XPARSE', false) || in_array('xperser/xparser.php', (array) get
     return;
 }
 
-define('XPARSER_VERSION', '0.2.0');
+define('XPARSER_VERSION', '0.3.0');
 require_once __DIR__ . '/includes/xparser.class.inc.php';
 require_once __DIR__ . '/includes/xparser.hooks.inc.php';
 XParser_Hooks::init();
