@@ -5,11 +5,15 @@ if (!defined('ABSPATH')) {
 
 /** Render trusted, theme-owned HTML templates. Never pass visitor input here. */
 class XPARSE {
+    /** Post tags that must not be expanded inside post content (hooks, nested content, page-level values). */
+    const PAGE_ONLY_TAGS = ['content', 'post_content', 'wp_head', 'wp_footer', 'wp_body_open', 'body_class', 'ogp-type'];
+
     public $template_path;
     public $default_attachment_image = '';
 
     public function __construct() {
-        $this->template_path = get_template_directory() . '/';
+        // Child theme first; parseFile() falls back to the parent theme.
+        $this->template_path = get_stylesheet_directory() . '/';
     }
 
     public function getOptionVars() {
@@ -30,12 +34,9 @@ class XPARSE {
         ];
     }
 
-    private function currentPost($post_id = 0) {
-        if (!is_singular()) {
-            return null;
-        }
-        $post = get_queried_object();
-        if (!($post instanceof WP_Post) || ($post_id && (int) $post_id !== (int) $post->ID)) {
+    /** Returns the post only if the current visitor may read it. */
+    private function readablePost($post) {
+        if (!($post instanceof WP_Post)) {
             return null;
         }
         if ($post->post_status !== 'publish' && !current_user_can('read_post', $post->ID)) {
@@ -44,7 +45,47 @@ class XPARSE {
         return $post;
     }
 
-    /** Values for the main singular post only; callbacks are evaluated on demand. */
+    private function currentPost($post_id = 0) {
+        if (!is_singular()) {
+            return null;
+        }
+        $post = get_queried_object();
+        if (!($post instanceof WP_Post) || ($post_id && (int) $post_id !== (int) $post->ID)) {
+            return null;
+        }
+        return $this->readablePost($post);
+    }
+
+    /** Field values of one post; callbacks are evaluated on demand. */
+    private function postFieldResolvers(WP_Post $post) {
+        $id = (int) $post->ID;
+        $protected = post_password_required($post);
+        $title = esc_html(get_the_title($post));
+        $url = esc_url(get_permalink($post));
+        $vars = [
+            'ID' => (string) $id, 'id' => (string) $id,
+            'title' => $title, 'pagetitle' => $title, 'post_title' => $title,
+            'permalink' => $url, 'url' => $url,
+            'description' => fn() => $protected ? '' : esc_html($this->getSummary($post->post_excerpt)),
+            'post_excerpt' => fn() => $protected ? '' : esc_html($post->post_excerpt),
+            'pict_url' => fn() => $protected ? '' : esc_url($this->get_the_attachment_image_url($id)),
+            'content' => fn() => $protected ? get_the_password_form($post) : $this->renderContent($post),
+            'post_content' => fn() => $protected ? '' : esc_html($post->post_content),
+        ];
+        foreach (['post_author', 'post_date', 'post_date_gmt', 'post_status', 'comment_status', 'ping_status', 'post_name', 'post_modified', 'post_modified_gmt', 'post_parent', 'menu_order', 'post_type', 'post_mime_type', 'comment_count'] as $key) {
+            $vars[$key] = esc_html((string) $post->$key);
+        }
+        return $vars;
+    }
+
+    private function renderContent(WP_Post $post) {
+        // Content filters (shortcodes, blocks) read the global post.
+        $GLOBALS['post'] = $post;
+        setup_postdata($post);
+        return apply_filters('the_content', get_the_content(null, false, $post));
+    }
+
+    /** Values for the main singular post only, plus page-level tags. */
     private function postResolvers($post_id = 0) {
         $vars = [
             'ogp-type' => is_front_page() || !is_singular() ? 'website' : 'article',
@@ -54,27 +95,7 @@ class XPARSE {
             'wp_body_open' => fn() => $this->capture('wp_body_open'),
         ];
         $post = $this->currentPost($post_id);
-        if (!$post) {
-            return $vars;
-        }
-        $id = (int) $post->ID;
-        $protected = post_password_required($post);
-        $title = esc_html(get_the_title($post));
-        $url = esc_url(get_permalink($post));
-        $vars += [
-            'ID' => (string) $id, 'id' => (string) $id,
-            'title' => $title, 'pagetitle' => $title, 'post_title' => $title,
-            'permalink' => $url, 'url' => $url,
-            'description' => fn() => $protected ? '' : esc_html($this->getSummary($post->post_excerpt)),
-            'post_excerpt' => fn() => $protected ? '' : esc_html($post->post_excerpt),
-            'pict_url' => fn() => $protected ? '' : esc_url($this->get_the_attachment_image_url($id)),
-            'content' => fn() => $protected ? get_the_password_form($post) : apply_filters('the_content', get_the_content(null, false, $post)),
-            'post_content' => fn() => $protected ? '' : esc_html($post->post_content),
-        ];
-        foreach (['post_author', 'post_date', 'post_date_gmt', 'post_status', 'comment_status', 'ping_status', 'post_name', 'post_modified', 'post_modified_gmt', 'post_parent', 'menu_order', 'post_type', 'post_mime_type', 'comment_count'] as $key) {
-            $vars[$key] = esc_html((string) $post->$key);
-        }
-        return $vars;
+        return $post ? $vars + $this->postFieldResolvers($post) : $vars;
     }
 
     public function getPostVars($post_id = 0) {
@@ -83,12 +104,24 @@ class XPARSE {
     }
 
     public function parse($content) {
+        return $this->replaceTags($content, $this->getOptionVars(), $this->postResolvers());
+    }
+
+    /**
+     * Expand tags written inside post content. Only the safe subset is used:
+     * site tags and the fields of the post being rendered (no hooks, no nested content).
+     */
+    public function parseContent($content, $post = null) {
+        $post = $this->readablePost(get_post($post));
+        $fields = $post ? array_diff_key($this->postFieldResolvers($post), array_flip(self::PAGE_ONLY_TAGS)) : [];
+        return $this->replaceTags($content, $this->getOptionVars(), $fields);
+    }
+
+    private function replaceTags($content, array $options, array $posts) {
         $content = (string) $content;
         if (strpos($content, '[(') === false && strpos($content, '[*') === false) {
             return $content;
         }
-        $options = $this->getOptionVars();
-        $posts = $this->postResolvers();
         $cache = [];
         // One pass only: tags within a replacement (e.g. post content) stay literal.
         return preg_replace_callback('/\[\(([A-Za-z0-9_-]+)\)\]|\[\*([A-Za-z0-9_-]+)\*\]/', static function ($match) use ($options, $posts, &$cache) {
@@ -108,16 +141,23 @@ class XPARSE {
     }
 
     public function parseFile($tpl_path = '') {
-        $root = realpath($this->template_path);
-        if ($root === false || !is_string($tpl_path) || $tpl_path === '' || str_contains($tpl_path, "\0")) {
+        if (!is_string($tpl_path) || $tpl_path === '' || str_contains($tpl_path, "\0")) {
             return '';
         }
-        $path = realpath($root . DIRECTORY_SEPARATOR . $tpl_path);
-        if ($path === false || !str_starts_with($path, $root . DIRECTORY_SEPARATOR) || !is_file($path) || !is_readable($path) || !in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['tpl', 'html', 'htm'], true)) {
-            return '';
+        $roots = array_unique([$this->template_path, get_template_directory()]);
+        foreach ($roots as $dir) {
+            $root = realpath((string) $dir);
+            if ($root === false) {
+                continue;
+            }
+            $path = realpath($root . DIRECTORY_SEPARATOR . $tpl_path);
+            if ($path === false || !str_starts_with($path, $root . DIRECTORY_SEPARATOR) || !is_file($path) || !is_readable($path) || !in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['tpl', 'html', 'htm'], true)) {
+                continue;
+            }
+            $content = file_get_contents($path);
+            return $content === false ? '' : $this->parse($content);
         }
-        $content = file_get_contents($path);
-        return $content === false ? '' : $this->parse($content);
+        return '';
     }
 
     public function parseText($tpl, $ph = [], $left = '[+', $right = '+]') {

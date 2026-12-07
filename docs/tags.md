@@ -38,6 +38,15 @@
 | `[*wp_body_open*]` | `wp_body_open()` の出力 |
 | `[*wp_footer*]` | `wp_footer()` の出力 |
 
+## 投稿本文中で使えるタグ（任意で有効化）
+
+`content_tags` を有効にした場合、投稿本文では次のタグを展開します。
+
+- サイト設定のタグ（上記すべて）
+- 表示中の投稿のタグのうち、`[*content*]`、`[*post_content*]`、`[*wp_head*]`、`[*wp_footer*]`、`[*wp_body_open*]`、`[*body_class*]`、`[*ogp-type*]` を除くもの
+
+本文中のタグは、その本文を持つ投稿の値になります（アーカイブページでは投稿ごとの値になります）。
+
 ## 廃止・変更
 
 許可リストにないサイト設定は展開しません（例: `[(admin_email)]`、`[(active_plugins)]`、`[(cron)]`、`[(rewrite_rules)]`、`[(wp_user_roles)]`）。投稿の `[*post_password*]`、`[*to_ping*]`、`[*pinged*]`、`[*post_content_filtered*]`、`[*guid*]`、`[*filter*]` も対象外です。旧一覧の `[*wp_footer]` は `[*wp_footer*]` が正しい記法です。

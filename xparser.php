@@ -13,4 +13,19 @@
 if (!defined('ABSPATH')) {
     exit;
 }
+
+// The legacy XPERSER plugin declares the same class; do not fatal if both are active.
+// "xparser" loads before "xperser" alphabetically, so check the active plugin list too.
+if (class_exists('XPARSE', false) || in_array('xperser/xparser.php', (array) get_option('active_plugins', []), true)) {
+    add_action('admin_notices', static function () {
+        if (current_user_can('activate_plugins')) {
+            echo '<div class="notice notice-error"><p>XParser: 旧版のXPERSERが有効なため、XParserは動作していません。旧版を無効化してください。</p></div>';
+        }
+    });
+    return;
+}
+
+define('XPARSER_VERSION', '0.2.0');
 require_once __DIR__ . '/includes/xparser.class.inc.php';
+require_once __DIR__ . '/includes/xparser.hooks.inc.php';
+XParser_Hooks::init();
